@@ -27,6 +27,9 @@ yüzden ikinci kaynak eklenebilir:
 2. Settings → Secrets and variables → Actions → `PELYR_ANAHTAR`
 
 Secret tanımlı değilse Pelyr sessizce atlanır, tur aisstream ile tamamlanır.
+Tersi de doğru: aisstream bağlantısı kurulamazsa (ölçüldü, ara sıra anlık
+reddediyor) üç kez denenir, yine olmazsa tur Pelyr ve önceki görüntüyle
+tamamlanır. Tur ancak hiçbir canlı kaynaktan gemi gelmediğinde düşer.
 İki liste MMSI'ye göre harmanlanır: aynı gemide yeni mevki kazanır, bir
 kaynakta olmayan alan (ad, tip, varış, boy) diğerinden korunur.
 
