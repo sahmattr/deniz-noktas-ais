@@ -1,0 +1,102 @@
+name: Denizaltı ve sonar haberleri
+
+# Günde bir kez haber beslemelerini okur, denizaltı/sonar/sualtı akustiği ile
+# ilgili olanları süzer ve "haber-veri" dalına haber.json yazar. Uygulama o
+# dosyayı indirip çevrimdışı okur.
+#
+# Neden sunucuda: haber beslemeleri CORS başlığı vermiyor; tarayıcı onları
+# doğrudan okuyamaz. Ayrıca uygulamanın on beş siteye tek tek gitmesi değil,
+# tek küçük dosya indirmesi gerekiyor.
+#
+# Neden GİZLİ YOK: bunların hepsi herkese açık RSS/Atom beslemesi. Anahtar,
+# jeton, hesap gerekmiyor — kurulumda yapılacak tek şey bu işi bir kez elle
+# çalıştırmak.
+#
+# Neden günde bir: beslemeler günde birkaç haber veriyor ve dosya 60 gün
+# biriktiriyor. Sık koşmak aynı haberleri yeniden yazmaktan başka işe yaramaz;
+# toplayıcı zaten adrese göre tekleştiriyor.
+#
+# Bu iş AÇIK AIS deposunda koşar (haritanınki özel; raw.githubusercontent özel
+# depoya jetonsuz 404 veriyor). Dosyada gizli bir şey yok.
+#
+# Kurulum (bir kere): Actions sekmesi → "Denizaltı ve sonar haberleri" →
+# Run workflow. Sonrası kendiliğinden.
+#
+# Not: GitHub, 60 gün boyunca depoda insan eliyle hareket olmazsa zamanlanmış
+# işleri durdurur; işin kendi commit'leri bunu sıfırlamaz. Durursa Actions
+# sekmesinden yeniden açılır.
+
+on:
+  schedule:
+    - cron: "40 4 * * *"      # her gün 04:40 UTC — "tam saat" yoğunluğundan uzak
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: haber
+  cancel-in-progress: false
+
+jobs:
+  topla:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # Önceki dosya: 60 günlük birikim onda duruyor, bu tur onun üstüne ekliyor.
+      - name: Önceki dosyayı al
+        run: |
+          git fetch origin haber-veri --depth 1 || echo "haber-veri dalı yok, ilk koşum"
+          git show origin/haber-veri:haber.json > onceki.json 2>/dev/null || rm -f onceki.json
+          test -s onceki.json && echo "önceki dosya alındı" || echo "önceki dosya yok"
+
+      - name: Topla ve yaz
+        env:
+          UZAK: https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git
+          DEPO: ${{ github.repository }}
+        run: |
+          set -e
+          if [ -s onceki.json ]; then node haber_topla.mjs cikti/haber.json onceki.json
+          else node haber_topla.mjs cikti/haber.json; fi
+          test -s cikti/haber.json
+
+          rm -rf .haber
+          ZORLA=""
+          # Dalın UCUNA ekliyoruz. Her koşumda ilgisiz geçmişle force-push,
+          # raw.githubusercontent'in önbelleğindeki commit'i erişilemez kılıp
+          # kullanıcıya 404 verdiriyordu (AIS tarafında yaşandı). En kötüsü bir
+          # gün eski dosya gelsin, 404 değil.
+          if git clone -q --depth 50 --branch haber-veri "$UZAK" .haber 2>/dev/null; then
+            SAYI=$(cd .haber && git rev-list --count HEAD)
+            # Günde bir commit; 60'ta bir (≈ iki ayda bir) geçmiş sıfırlanıyor.
+            if [ "$SAYI" -ge 60 ]; then
+              rm -rf .haber/.git
+              (cd .haber && git init -q -b haber-veri)
+              ZORLA="--force"
+              echo "geçmiş $SAYI commit olmuş, sıfırlandı"
+            fi
+          else
+            mkdir -p .haber
+            (cd .haber && git init -q -b haber-veri)
+            ZORLA="--force"
+            echo "haber-veri dalı yok, kuruluyor"
+          fi
+
+          cp cikti/haber.json .haber/haber.json
+          cd .haber
+          git config user.name "haber-bot"
+          git config user.email "haber-bot@users.noreply.github.com"
+          git add haber.json
+          if git diff --cached --quiet; then
+            echo "dosya değişmedi, yazılmadı"
+            exit 0
+          fi
+          git commit -q -m "Haber derlemesi $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q $ZORLA "$UZAK" haber-veri
+          echo "yazıldı: https://raw.githubusercontent.com/$DEPO/haber-veri/haber.json"

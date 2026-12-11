@@ -43,4 +43,21 @@ Yedek olarak kutular turlar arasında da döner: Marmara her turda ilk,
 kalanlar sırayla. Anlık görüntü 6 saat biriktiği için liste yine tam kalır.
 Bütçe dolunca o tura kadar alınan kutular korunur, atılmaz.
 
+## Denizaltı ve sonar haberleri
+
+Aynı depo ikinci bir iş daha koşuyor: `haber_topla.mjs` günde bir kez açık
+RSS/Atom beslemelerini okuyor, denizaltı ve sualtı akustiğiyle ilgili olanları
+süzüyor ve `haber-veri` dalına `haber.json` yazıyor.
+
+    https://raw.githubusercontent.com/sahmattr/deniz-noktas-ais/haber-veri/haber.json
+
+Anahtar gerekmiyor; kaynakların hepsi herkese açık besleme. Kurulum tek adım:
+Actions → "Denizaltı ve sonar haberleri" → Run workflow.
+
+Dosya 60 gün ve en çok 200 kayıt taşıyor; her kayıtta başlık, kısa özet,
+kaynak adı, dil ve özgün bağlantı var. Yabancı başlıklar ÇEVRİLMİYOR: makine
+çevirisi askeri terimlerde güvenilmez, yanlış çeviri haberi yanlış okutur.
+Haber metinleri kaynakların kendisine ait; burada yalnız başlık, kısa alıntı
+ve bağlantı var.
+
 Bu klasör ana projedeki `ais_depo.py` ile üretilir, elle değiştirme.
