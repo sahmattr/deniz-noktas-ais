@@ -29,6 +29,13 @@ name: AIS anlık görüntü
 #
 # Koşum TETİKLEYENE GÖRE iki kipte çalışır:
 #
+# Tek tur kipinde TEK bir bağlantı tökezlemesi koşumu kırmızıya düşürüyordu:
+# 1–7 Aralık 2026 arasında 10 dispatch koşumu "bağlantı hatası" ile düştü,
+# hepsi iki saniye içinde ve hiç çerçeve gelmeden, aynı anahtarla sonraki tur
+# çalışırken. Toplayıcı artık aisstream'e 3 kez bağlanmayı deniyor ve hepsi
+# tutmazsa turu düşürmüyor: Pelyr ve önceki görüntüyle devam ediyor. Tur ancak
+# HİÇBİR canlı kaynaktan gemi gelmediğinde düşüyor.
+#
 #   schedule          → 330 dakikalık nöbet. GitHub'ın kendi cron'u seyrek
 #                       ateşlediği için, ateşlediğinde uzun kalmalı.
 #   workflow_dispatch → tek tur, ~10 dakikada biter. Dış bir cron servisi
@@ -87,6 +94,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+
+      # Toplayıcının sınaması: sahte WebSocket ile, ağ olmadan koşar (~2 sn).
+      # Bağlantı reddi karşısında yeniden deneniyor mu, gerçek arızada tur
+      # düşüyor mu — ikisini de burada görüyoruz, turu harcamadan.
+      - name: Sınama
+        run: node sinama.mjs
 
       # Önceki görüntü: tek pencere sahanın tamamını göstermez, demirli gemi
       # 3 dakikada bir yayın yapar. Eski kayıtlar ömürleri dolana dek taşınır.

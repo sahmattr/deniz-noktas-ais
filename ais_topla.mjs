@@ -23,6 +23,14 @@ export const KUTU = { guney: 31.0, kuzey: 43.6, bati: 23.0, dogu: 42.0 };
    B sinifi yavasken yine 3 dakikada bir. 90 saniyeyle limanlar ve demir sahalari
    bos gorunuyordu. 5 dakika bir tam yayin donemini rahat kapsiyor. */
 export const SURE = 300;           /* saniye dinlenir */
+/* Bağlantı bir kerede kurulamayabiliyor: ölçüldü, 1–7 Aralık 2026 arasında
+   10 koşum "bağlantı hatası (anahtar geçersiz olabilir)" ile düştü ve hepsi
+   iki saniye içinde, hiç çerçeve gelmeden. Aynı anahtarla sonraki tur
+   çalıştığı için sebep anahtar değil, karşı tarafın anlık reddi. Tek deneme
+   bunu arıza sayıyordu. */
+export const DENEME = 3;           /* aisstream bağlantı denemesi */
+export const DENEME_ARA_SN =       /* denemeler arası bekleme */
+  Number.isFinite(+process.env.AIS_DENEME_ARA) ? +process.env.AIS_DENEME_ARA : 15;
 
 /* Hangi mesaj tipleri. PositionReport yalnizca AIS 1/2/3, yani A SINIFI gemiler.
    B sinifi (18/19) ayri tiplerle gelir ve Turkiye kiyilarinda trafigin buyuk kismi
@@ -270,13 +278,30 @@ if (import.meta.url === `file://${process.argv[1]?.replace(/\\/g, "/")}` ||
   const anahtar = process.env.AIS_ANAHTAR;
   if (!anahtar) { console.error("AIS_ANAHTAR ortam değişkeni yok"); process.exit(1); }
   try {
-    const ham = await topla(anahtar, KUTU, SURE, n => console.log(`  ${n} mesaj…`));
+    /* aisstream: birkaç deneme. Hepsi tutmazsa tur DÜŞMÜYOR — Pelyr ve önceki
+       görüntüyle devam ediliyor. Eskiden aisstream zorunluydu ve onun anlık
+       reddi, ikinci kaynak çalışsa bile bütün turu çöpe atıyordu. */
+    let ham = [], aisHata = null;
+    for (let i = 1; i <= DENEME; i++) {
+      try {
+        ham = await topla(anahtar, KUTU, SURE, n => console.log(`  ${n} mesaj…`));
+        aisHata = null; break;
+      } catch (h) {
+        aisHata = h;
+        console.error(`  aisstream denemesi ${i}/${DENEME} olmadı: ${h.message}`);
+        if (h.tani) console.error("    teşhis:", JSON.stringify(h.tani));
+        if (i < DENEME) await new Promise(c => setTimeout(c, DENEME_ARA_SN * 1000));
+      }
+    }
+    if (aisHata) console.error(`  aisstream ${DENEME} denemede alınamadı, ` +
+                               "Pelyr ve önceki görüntüyle devam ediliyor");
     let gemiler = ayikla(ham);
     const yeniSayi = gemiler.length;
     /* İkinci kaynak. Anahtar yoksa atlanır: Pelyr isteğe bağlı, aisstream tek başına
        çalışmaya devam eder. Pelyr'in çökmesi ya da bütçesinin dolması turu
        düşürmemeli — bu yüzden hatası yutuluyor, yalnız loga yazılıyor. */
-    const kaynaklar = ["aisstream.io"];
+    const kaynaklar = aisHata ? [] : ["aisstream.io"];
+    let tazeSayi = yeniSayi;        /* bu turda CANLI kaynaklardan gelen gemi */
     const pAnahtar = process.env.PELYR_ANAHTAR;
     if (pAnahtar) {
       try {
@@ -288,6 +313,7 @@ if (import.meta.url === `file://${process.argv[1]?.replace(/\\/g, "/")}` ||
           const once = gemiler.length;
           gemiler = birlestir(gemiler, p.gemiler);
           kaynaklar.push("pelyr.com");
+          tazeSayi += p.gemiler.length;
           console.log(`  Pelyr [${SIRALAR[p.sira].ad}] ${p.dokum.length} kutu: ` +
                       `${p.gemiler.length} tekil gemi → ${once} + ${p.gemiler.length} ` +
                       `harmanlandı → ${gemiler.length}`);
@@ -319,9 +345,17 @@ if (import.meta.url === `file://${process.argv[1]?.replace(/\\/g, "/")}` ||
         console.log(`  önceki görüntü okunamadı (${h.message}), yalnız bu tur yazılıyor`);
       }
     }
+    /* Hiçbir canlı kaynak gemi vermediyse ortada gerçek bir arıza var: önceki
+       görüntüyü taze diye yayınlamak yerine turu düşür. */
+    if (!tazeSayi) {
+      console.error("olmadı: hiçbir canlı kaynaktan gemi gelmedi" +
+                    (aisHata ? ` (aisstream: ${aisHata.message})` : ""));
+      process.exit(1);
+    }
     mkdirSync(dirname(cikti), { recursive: true });
     writeFileSync(cikti, JSON.stringify(goruntu(gemiler, KUTU, undefined, kaynaklar.join(" + "))), "utf8");
-    console.log(`${ham.length} mesaj → ${yeniSayi} yeni gemi → ${gemiler.length} toplam → ${cikti}`);
+    console.log(`${ham.length} mesaj → ${yeniSayi} yeni gemi → ${gemiler.length} toplam → ${cikti}` +
+                (aisHata ? "  (aisstream'siz tur)" : ""));
     if (!gemiler.length) process.exit(2);          /* boş görüntü yayınlanmasın */
   } catch (e) {
     console.error("olmadı:", e.message);
