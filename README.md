@@ -51,13 +51,25 @@ süzüyor ve `haber-veri` dalına `haber.json` yazıyor.
 
     https://raw.githubusercontent.com/sahmattr/deniz-noktas-ais/haber-veri/haber.json
 
-Anahtar gerekmiyor; kaynakların hepsi herkese açık besleme. Kurulum tek adım:
+Beslemeler için anahtar gerekmiyor; hepsi herkese açık. Kurulum tek adım:
 Actions → "Denizaltı ve sonar haberleri" → Run workflow.
 
 Dosya 60 gün ve en çok 200 kayıt taşıyor; her kayıtta başlık, kısa özet,
-kaynak adı, dil ve özgün bağlantı var. Yabancı başlıklar ÇEVRİLMİYOR: makine
-çevirisi askeri terimlerde güvenilmez, yanlış çeviri haberi yanlış okutur.
+kaynak adı, kaynağın dili ve özgün bağlantı var.
+
+### Çeviri
+
+`haber_ceviri.mjs` yabancı başlık ve özeti Türkçeye çeviriyor; çevrilen kayıt
+`c: 1` ile damgalanıyor, uygulama rozeti ona bakıyor. Düz makine çevirisi
+askeri terimlerde güvenilmez, o yüzden çeviri 40 terimlik bir sözlükle
+birlikte bir dil modeline veriliyor ve dönen her kayıt tek tek denetleniyor:
+boş, İngilizcenin aynısı ya da uzunluğu saçmalamış çeviri yazılmıyor — kayıt
+İngilizce ve damgasız kalır, ertesi gün yeniden denenir.
+
+Bunun için tek gizli gerekiyor: Settings → Secrets and variables → Actions →
+`ANTHROPIC_API_KEY`. Gizli yoksa iş düşmez, haberler İngilizce kalır.
+
 Haber metinleri kaynakların kendisine ait; burada yalnız başlık, kısa alıntı
-ve bağlantı var.
+(çevirisi) ve bağlantı var.
 
 Bu klasör ana projedeki `ais_depo.py` ile üretilir, elle değiştirme.

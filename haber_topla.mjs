@@ -10,13 +10,16 @@
 
    Node 22+ gerekiyor (global fetch). Dış paket kullanmıyor.
 
-   Çeviri YOK. Yabancı başlık kendi dilinde duruyor: makine çevirisi askeri
-   terimlerde ("conning tower", "towed array", "bow sonar") güvenilmez, yanlış
-   çeviri de haberi yanlış okutur. Dil etiketi kayda yazılıyor, uygulama onu
-   rozet olarak gösteriyor. */
+   Çeviri: yabancı başlık ve özet Türkçeye çevriliyor (haber_ceviri.mjs).
+   Düz makine çevirisi askeri terimlerde ("conning tower", "towed array",
+   "bow sonar") güvenilmez, o yüzden çeviri bir terim sözlüğüyle birlikte dil
+   modeline veriliyor ve her kayıt tek tek denetleniyor. Kaynağın dil etiketi
+   kayda yazılmaya devam ediyor; uygulama onu rozet olarak gösteriyor.
+   Anahtar yoksa çeviri atlanır, haberler İngilizce kalır. */
 
 import { writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { cevir } from "./haber_ceviri.mjs";
 
 /* Kaynaklar. Ölçüldü (2026-12-09, tek çekimde kayıt / "denizaltı|sonar" isabeti):
      Naval News        10 / 42      USNI News        30 / 59
@@ -207,7 +210,14 @@ if (buDosya && process.argv[1] && process.argv[1].includes("haber_topla")) {
   for (const r of rapor) console.log("  " + r);
   const birlesik = birlestir(eski, haberler, Date.now());
   if (!birlesik.length) { console.error("hiç kayıt toplanamadı"); process.exit(1); }
+  /* Çeviri: yalnız damgasız yabancı kayıtlar. Önceki dosyadan taşınan
+     çevrilmemişler de buraya düşer, yani eski birikim kendiliğinden dolar.
+     Düşerse toplama düşmüyor — kayıt İngilizce kalır, yarın yine denenir. */
+  const ceviri = await cevir(birlesik, { kirp });
+  console.log("çeviri: " + ceviri.not);
+  const yazilacak = ceviri.kayitlar;
+  const cevrilen = yazilacak.filter(k => k && k.c).length;
   mkdirSync(dirname(cikti), { recursive: true });
-  writeFileSync(cikti, JSON.stringify(dosyaYap(birlesik, Date.now())), "utf8");
-  console.log(`yazıldı: ${cikti} · ${birlesik.length} haber (${haberler.length} bu turda ilgili)`);
+  writeFileSync(cikti, JSON.stringify(dosyaYap(yazilacak, Date.now())), "utf8");
+  console.log(`yazıldı: ${cikti} · ${yazilacak.length} haber (${haberler.length} bu turda ilgili, ${cevrilen} çevrilmiş)`);
 }

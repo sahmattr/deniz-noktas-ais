@@ -8,9 +8,12 @@ name: Denizaltı ve sonar haberleri
 # doğrudan okuyamaz. Ayrıca uygulamanın on beş siteye tek tek gitmesi değil,
 # tek küçük dosya indirmesi gerekiyor.
 #
-# Neden GİZLİ YOK: bunların hepsi herkese açık RSS/Atom beslemesi. Anahtar,
-# jeton, hesap gerekmiyor — kurulumda yapılacak tek şey bu işi bir kez elle
-# çalıştırmak.
+# Beslemeler için GİZLİ GEREKMİYOR: hepsi herkese açık RSS/Atom. Tek gizli,
+# İngilizce başlıkları Türkçeye çeviren adım için: depo ayarlarında
+# Settings → Secrets and variables → Actions → New repository secret,
+# ad ANTHROPIC_API_KEY. Gizli YOKSA iş akışı düşmez — haberler toplanır,
+# yalnız yabancı olanlar İngilizce kalır. Gizliler iş günlüğünde görünmez ve
+# bu depoda çekme isteği akışı yok.
 #
 # Neden günde bir: beslemeler günde birkaç haber veriyor ve dosya 60 gün
 # biriktiriyor. Sık koşmak aynı haberleri yeniden yazmaktan başka işe yaramaz;
@@ -49,6 +52,12 @@ jobs:
         with:
           node-version: "22"
 
+      # Çeviri için resmi SDK. Toplayıcının kendisi dış paket kullanmıyor;
+      # SDK'yı yalnız haber_ceviri.mjs, o da dinamik import ile istiyor.
+      # Kurulum düşerse çeviri atlanır, toplama sürer — o yüzden || true.
+      - name: Çeviri paketi
+        run: npm install --no-save --no-audit --no-fund @anthropic-ai/sdk || true
+
       # Önceki dosya: 60 günlük birikim onda duruyor, bu tur onun üstüne ekliyor.
       - name: Önceki dosyayı al
         run: |
@@ -60,6 +69,7 @@ jobs:
         env:
           UZAK: https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git
           DEPO: ${{ github.repository }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           set -e
           if [ -s onceki.json ]; then node haber_topla.mjs cikti/haber.json onceki.json
