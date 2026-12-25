@@ -72,6 +72,28 @@ boş, İngilizcenin aynısı ya da uzunluğu saçmalamış çeviri yazılmıyor 
 Bunun için tek gizli gerekiyor: Settings → Secrets and variables → Actions →
 `ANTHROPIC_API_KEY`. Gizli yoksa iş düşmez, haberler İngilizce kalır.
 
+## 60 gün kuralı — ikisini birden durdurabilir
+
+GitHub, AÇIK bir depoda 60 gün depo etkinliği olmazsa zamanlanmış iş
+akışlarını kendiliğinden KAPATIYOR. Bu depodaki iki iş de zamanlanmış,
+yani kapanma hem AIS mevkilerini hem haberleri birden durdurur. Haber
+verilir ama yalnız iş akışını en son değiştirene, e-postayla; kaçması kolay.
+
+Veri commit'leri bunu önlemiyor: ikisi de `GITHUB_TOKEN` ile, bot adına
+gönderiyor (`ais-bot`, `haber-bot`). Token'la atılan commit'in etkinlik
+sayılıp sayılmadığını GitHub belgelemiyor, bunu kapanma gününden önce
+ölçmenin de yolu yok.
+
+`canli_tut.yml` o bilinmeyene dayanmıyor: ayda iki kez, main'in son
+commit'i 20 günden eskiyse, DEPO SAHİBİNİN kimliğiyle boş bir commit
+atıyor. Gereken gizli: `CANLI_JETON` — fine-grained personal access token,
+yalnız bu depo, tek yetki Contents: Read and write. Jeton yoksa iş düşmez,
+günlüğe uyarı basar ve koruma kapalı kalır. Jetonun süresi dolarsa koruma
+sessizce biter, son kullanma tarihini uzun tut.
+
+Kapandığını görürsen: Actions → iş akışı → Enable workflow. Telefondan da
+yapılabiliyor.
+
 Haber metinleri kaynakların kendisine ait; burada yalnız başlık, kısa alıntı
 (çevirisi) ve bağlantı var.
 

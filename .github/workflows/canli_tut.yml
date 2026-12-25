@@ -1,0 +1,66 @@
+name: Depoyu canlı tut
+
+# NEDEN VAR: GitHub, AÇIK bir depoda 60 gün "depo etkinliği" olmazsa zamanlanmış
+# iş akışlarını kendiliğinden kapatıyor. Bu depodaki İKİ iş akışı da zamanlanmış
+# (ais.yml her 20 dakikada, haber.yml günde bir), yani kapanma ikisini birden
+# durdurur: gemi mevkileri de haberler de gelmez. Kapanınca GitHub yalnız iş
+# akışını en son değiştiren kişiye e-posta atıyor, gözden kaçması kolay.
+#
+# VERİ COMMIT'LERİ BUNU ÖNLEMİYOR: ais.yml ve haber.yml GITHUB_TOKEN ile, bot
+# adına gönderiyor (ais-bot, haber-bot). GitHub, token'la atılan commit'in
+# etkinlik sayılıp sayılmadığını BELGELEMİYOR ve bunu kapanma gününden önce
+# ölçmenin yolu yok. Bu iş akışı o bilinmeyene dayanmıyor: kullanıcının KENDİ
+# kimliğiyle main'e boş bir commit atıyor; ona etkinlik denmesi tartışmasız.
+#
+# JETON: GitHub ayarlarından "fine-grained personal access token" — yalnız bu
+# depo, tek yetki Contents: Read and write. Depo gizlisinin adı CANLI_JETON.
+# Jeton yoksa iş DÜŞMÜYOR, yüksek sesle uyarıp geçiyor: kurulum yapılmamış
+# olması depoyu bozmasın. Jetonun süresi dolarsa koruma sessizce biter —
+# son kullanma tarihini uzun tut.
+
+on:
+  schedule:
+    - cron: "23 5 2,17 * *"        # ayda iki kez: 60 güne bol pay bırakıyor
+  workflow_dispatch:
+
+concurrency:
+  group: canli-tut
+  cancel-in-progress: false
+
+jobs:
+  canli-tut:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+          persist-credentials: false   # jeton .git/config'e yazılmasın
+
+      - name: Gerekiyorsa boş commit at
+        env:
+          JETON: ${{ secrets.CANLI_JETON }}
+        run: |
+          if [ -z "$JETON" ]; then
+            echo "::warning::CANLI_JETON gizlisi yok; koruma KAPALI."
+            echo "::warning::Depo 60 gun sessiz kalirsa ais.yml ve haber.yml kendiliginden kapanir."
+            exit 0
+          fi
+          git fetch -q --depth=1 origin main
+          git reset -q --hard origin/main
+          SON=$(git log -1 --format=%ct)
+          GUN=$(( ( $(date -u +%s) - SON ) / 86400 ))
+          echo "main'in son commit'i $GUN gun once"
+          # Yakın zamanda gerçek bir commit olduysa dokunma: geçmiş boş yere şişmesin.
+          if [ "$GUN" -lt 20 ]; then
+            echo "20 gunden yeni, bir sey yapmiyorum"
+            exit 0
+          fi
+          # Kullanıcının kimliği. E-posta bilerek noreply biçiminde: bu depo AÇIK,
+          # gerçek adres buraya yazılmaz.
+          git config user.name "sahmattr"
+          git config user.email "sahmattr@users.noreply.github.com"
+          git commit --allow-empty -q -m "Depo canli: zamanlanmis isler kapanmasin ($(date -u +%F))"
+          git push -q "https://x-access-token:$JETON@github.com/${{ github.repository }}.git" HEAD:main
+          echo "main'e bos commit gonderildi"
