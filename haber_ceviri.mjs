@@ -19,7 +19,20 @@
    "çeviri bir gün gecikti", "haber kayboldu" değil.
 
    Anahtar yoksa (yerel koşum, çatallanmış depo) çeviri sessizce atlanıyor.
-   Betik anahtarsız da çalışır; yalnız haberler İngilizce kalır. */
+   Betik anahtarsız da çalışır; yalnız haberler İngilizce kalır.
+
+   İKİ SAĞLAYICI var, ikisi de aynı SOZLUK'ü ve aynı yönergeyi kullanıyor:
+
+     GEMINI_API_KEY  → Google Gemini, ücretsiz katman (günde 20 istek). Çeviri
+                       günde TEK istek, yani kota rahat yetiyor. Ortamda bu
+                       anahtar varsa varsayılan budur — bedava olan kazanır.
+     ANTHROPIC_API_KEY → Claude. Terim doğruluğu daha yüksek ama ücretli.
+
+   İkisi de varsa Gemini seçilir; ANTHROPIC'i zorlamak için
+   cevir(kayitlar, { saglayici: "anthropic" }).
+
+   Gemini'ye resmi SDK ile değil düz REST ile gidiliyor: iş akışına kurulacak
+   paket kalmıyor, Node 22'nin kendi fetch'i yetiyor. */
 
 /* Terim sözlüğü. Sol taraf beslemede geçen İngilizce kalıp, sağ taraf
    kullanılması İSTENEN Türkçe karşılık. Modele kural olarak veriliyor.
@@ -99,6 +112,36 @@ export const SEMA = {
   additionalProperties: false
 };
 
+/* Gemini tarafı. Model kimliği araştırma ajanının koşum günlüğünde doğrulandı:
+   bu kimlikle yapılan istekler "model yok" değil kota hatası alıyor, yani ad
+   geçerli. Değiştirmek isteyen GEMINI_MODEL ortam değişkenini verir. */
+export const GEMINI_MODEL = "gemini-3.5-flash";
+export const GEMINI_UC = "https://generativelanguage.googleapis.com/v1beta/models";
+
+/* Gemini'nin responseSchema'sı OpenAPI'nin bir alt kümesi ve
+   "additionalProperties" anahtarını KABUL ETMİYOR — gönderilirse istek 400
+   ile geri geliyor. SEMA'ya dokunmuyoruz (Anthropic onu istiyor, sınama da
+   onu denetliyor); kopyasından ayıklıyoruz. */
+export function semaGemini(sema) {
+  if (Array.isArray(sema)) return sema.map(semaGemini);
+  if (!sema || typeof sema !== "object") return sema;
+  const o = {};
+  for (const [k, v] of Object.entries(sema)) {
+    if (k === "additionalProperties") continue;
+    o[k] = semaGemini(v);
+  }
+  return o;
+}
+
+/* Hangi sağlayıcı koşacak. Bedava olan öncelikli. */
+export function saglayiciSec(ortam) {
+  const o = ortam || {};
+  if (o.GEMINI_API_KEY) return "gemini";
+  return "anthropic";
+}
+
+export const ANAHTAR_ADI = { gemini: "GEMINI_API_KEY", anthropic: "ANTHROPIC_API_KEY" };
+
 /* ---------- saf kısım: ağ yok, sınamalar bunu çağırır ---------- */
 
 /* Hangi kayıtlar çevrilecek: Türkçe kaynaklar değil, zaten çevrilmiş olanlar
@@ -170,61 +213,133 @@ export function cevapUygula(kayitlar, ceviriler, kirp) {
 
 /* ---------- ağ ---------- */
 
-/* Tek istek, tüm kayıtlar birlikte: hem ucuz hem de sözlük bir kez gidiyor.
-   Resmi SDK kullanılıyor; iş akışı onu kurulum adımında yüklüyor. Paket yoksa
-   ya da anahtar yoksa çeviri atlanıyor, toplama düşmüyor. */
-export async function cevir(kayitlar, secenek) {
-  const s = secenek || {};
-  /* anahtar açıkça verildiyse o geçerli — boş dizge de "anahtar yok" demektir.
-     Yoksa ortamdan okunur. Sınama anahtarı boş vererek ağa çıkmadan dönüyor. */
-  const anahtar = (s.anahtar === undefined ? (process.env.ANTHROPIC_API_KEY || "") : s.anahtar);
-  const istenen = cevrilecek(kayitlar);
-  if (!istenen.length) return { kayitlar, not: "çevrilecek kayıt yok" };
-  if (!anahtar) return { kayitlar, not: "ANTHROPIC_API_KEY yok, çeviri atlandı" };
+/* Ağ isteği ne kadar beklesin. Günlük iş akışının asılı kalmaması için tavan
+   konuyor: çeviri gecikebilir, toplama gecikemez. */
+export const ZAMAN_ASIMI = 90000;
 
+/* Claude. Resmi SDK kullanılıyor; iş akışı onu kurulum adımında yüklüyor.
+   Paket yoksa çeviri atlanıyor, toplama düşmüyor.
+   Dönüş: { ceviriler, belirtec } ya da { not } — "not" varsa çeviri olmadı. */
+async function anthropicSor(istenen, anahtar, s) {
   let Anthropic;
   try {
     ({ default: Anthropic } = await import("@anthropic-ai/sdk"));
   } catch (e) {
-    return { kayitlar, not: "@anthropic-ai/sdk kurulu değil, çeviri atlandı" };
+    return { not: "@anthropic-ai/sdk kurulu değil, çeviri atlandı" };
   }
 
+  const istemci = new Anthropic({ apiKey: anahtar });
+  const cevap = await istemci.messages.create({
+    model: s.model || CEVIRI_MODEL,
+    max_tokens: 16000,
+    system: yonerge(),
+    output_config: { effort: "low", format: { type: "json_schema", schema: SEMA } },
+    messages: [{ role: "user", content: istekMetni(istenen) }]
+  });
+
+  /* Güvenlik sınıflandırıcısı isteği geri çevirebilir: askeri haber.
+     Sunucu tarafı yedek yok, o yüzden sessizce İngilizce kalıyor. */
+  if (cevap.stop_reason === "refusal") {
+    const d = cevap.stop_details;
+    return { not: `model çeviriyi reddetti (${(d && d.category) || "?"}), İngilizce kaldı` };
+  }
+  if (cevap.stop_reason === "max_tokens") {
+    return { not: "cevap yarıda kesildi, çeviri atlandı" };
+  }
+
+  const metin = (cevap.content || []).filter(b => b && b.type === "text")
+    .map(b => b.text).join("");
+  const o = JSON.parse(metin);
+  if (!o || !Array.isArray(o.ceviriler)) return { not: "cevapta çeviri listesi yok" };
+  const u = cevap.usage;
+  return {
+    ceviriler: o.ceviriler,
+    belirtec: u ? `${u.input_tokens} girdi / ${u.output_tokens} çıktı belirteç` : ""
+  };
+}
+
+/* Gemini, ücretsiz katman. SDK yok: düz REST, Node 22'nin kendi fetch'i.
+   Anahtar başlıkta gidiyor, URL'de DEĞİL — sorgu dizgesindeki anahtar günlüğe
+   ve ara sunucu kayıtlarına sızar. */
+async function geminiSor(istenen, anahtar, s) {
+  const model = s.model || process.env.GEMINI_MODEL || GEMINI_MODEL;
+  const y = await fetch(`${GEMINI_UC}/${encodeURIComponent(model)}:generateContent`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-goog-api-key": anahtar },
+    signal: AbortSignal.timeout(ZAMAN_ASIMI),
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: yonerge() }] },
+      contents: [{ role: "user", parts: [{ text: istekMetni(istenen) }] }],
+      generationConfig: {
+        responseMimeType: "application/json",
+        responseSchema: semaGemini(SEMA),
+        maxOutputTokens: 16000,
+        temperature: 0
+      }
+    })
+  });
+
+  if (!y.ok) {
+    /* Gövdede anahtar geçmez ama yine de kırpıyoruz: günlük okunabilir kalsın. */
+    const g = await y.text().catch(() => "");
+    return { not: `Gemini ${y.status}: ${g.replace(/\s+/g, " ").slice(0, 300)}` };
+  }
+
+  const c = await y.json();
+  /* İstek daha modele girmeden süzgece takıldıysa cevap adaysız gelir. */
+  const engel = c && c.promptFeedback && c.promptFeedback.blockReason;
+  if (engel) return { not: `Gemini isteği engelledi (${engel}), İngilizce kaldı` };
+
+  const aday = ((c && c.candidates) || [])[0];
+  if (!aday) return { not: "Gemini adaysız cevap döndürdü, İngilizce kaldı" };
+  /* MAX_TOKENS görülürse: bu ailede düşünme belirteçleri de bu bütçeden
+     yeniyor olabilir. O durumda generationConfig'e
+     thinkingConfig: { thinkingBudget: 0 } eklenir. */
+  if (aday.finishReason && aday.finishReason !== "STOP") {
+    return { not: `Gemini cevabı yarıda bitti (${aday.finishReason}), İngilizce kaldı` };
+  }
+
+  const metin = ((aday.content && aday.content.parts) || [])
+    .map(p => p && p.text).filter(Boolean).join("");
+  if (!metin) return { not: "Gemini boş metin döndürdü, İngilizce kaldı" };
+  const o = JSON.parse(metin);
+  if (!o || !Array.isArray(o.ceviriler)) return { not: "cevapta çeviri listesi yok" };
+  const k = (c && c.usageMetadata) || {};
+  return {
+    ceviriler: o.ceviriler,
+    belirtec: `${k.promptTokenCount || 0} girdi / ${k.candidatesTokenCount || 0} çıktı belirteç`
+  };
+}
+
+/* Tek istek, tüm kayıtlar birlikte: hem ucuz hem de sözlük bir kez gidiyor. */
+export async function cevir(kayitlar, secenek) {
+  const s = secenek || {};
+  const ortam = s.ortam || process.env;
+  const sag = s.saglayici || saglayiciSec(ortam);
+  const ad = ANAHTAR_ADI[sag];
+  if (!ad) return { kayitlar, not: `bilinmeyen sağlayıcı: ${sag}` };
+  /* anahtar açıkça verildiyse o geçerli — boş dizge de "anahtar yok" demektir.
+     Yoksa ortamdan okunur. Sınama anahtarı boş vererek ağa çıkmadan dönüyor. */
+  const anahtar = (s.anahtar === undefined ? (ortam[ad] || "") : s.anahtar);
+  const istenen = cevrilecek(kayitlar);
+  if (!istenen.length) return { kayitlar, not: "çevrilecek kayıt yok" };
+  if (!anahtar) return { kayitlar, not: `${ad} yok, çeviri atlandı` };
+
   try {
-    const istemci = new Anthropic({ apiKey: anahtar });
-    const cevap = await istemci.messages.create({
-      model: s.model || CEVIRI_MODEL,
-      max_tokens: 16000,
-      system: yonerge(),
-      output_config: { effort: "low", format: { type: "json_schema", schema: SEMA } },
-      messages: [{ role: "user", content: istekMetni(istenen) }]
-    });
+    const ham = sag === "gemini"
+      ? await geminiSor(istenen, anahtar, s)
+      : await anthropicSor(istenen, anahtar, s);
+    if (ham.not) return { kayitlar, not: `${sag}: ${ham.not}` };
 
-    /* Güvenlik sınıflandırıcısı isteği geri çevirebilir: askeri haber.
-       Bu modelde sunucu tarafı yedek yok, o yüzden sessizce İngilizce kalıyor. */
-    if (cevap.stop_reason === "refusal") {
-      const d = cevap.stop_details;
-      return { kayitlar, not: `model çeviriyi reddetti (${(d && d.category) || "?"}), İngilizce kaldı` };
-    }
-    if (cevap.stop_reason === "max_tokens") {
-      return { kayitlar, not: "cevap yarıda kesildi, çeviri atlandı" };
-    }
-
-    const metin = (cevap.content || []).filter(b => b && b.type === "text")
-      .map(b => b.text).join("");
-    const o = JSON.parse(metin);
-    if (!o || !Array.isArray(o.ceviriler)) {
-      return { kayitlar, not: "cevapta çeviri listesi yok" };
-    }
-
-    const sonuc = cevapUygula(kayitlar, o.ceviriler, s.kirp);
+    const sonuc = cevapUygula(kayitlar, ham.ceviriler, s.kirp);
     const kalan = istenen.length - sonuc.rapor.yazilan;
     return {
       kayitlar: sonuc.kayitlar,
-      not: `${sonuc.rapor.yazilan}/${istenen.length} kayıt çevrildi` +
+      not: `${sag}: ${sonuc.rapor.yazilan}/${istenen.length} kayıt çevrildi` +
            (kalan ? ` (${kalan} kayıt denetimi geçmedi, İngilizce kaldı)` : "") +
-           ` · ${cevap.usage ? cevap.usage.input_tokens + " girdi / " + cevap.usage.output_tokens + " çıktı belirteç" : ""}`
+           (ham.belirtec ? ` · ${ham.belirtec}` : "")
     };
   } catch (e) {
-    return { kayitlar, not: "çeviri düştü: " + ((e && e.message) || e) };
+    return { kayitlar, not: `${sag}: çeviri düştü: ` + ((e && e.message) || e) };
   }
 }

@@ -69,8 +69,16 @@ birlikte bir dil modeline veriliyor ve dönen her kayıt tek tek denetleniyor:
 boş, İngilizcenin aynısı ya da uzunluğu saçmalamış çeviri yazılmıyor — kayıt
 İngilizce ve damgasız kalır, ertesi gün yeniden denenir.
 
-Bunun için tek gizli gerekiyor: Settings → Secrets and variables → Actions →
-`ANTHROPIC_API_KEY`. Gizli yoksa iş düşmez, haberler İngilizce kalır.
+Çeviri iki sağlayıcıdan biriyle koşuyor; gizli Settings → Secrets and
+variables → Actions altına konuyor:
+
+  - `GEMINI_API_KEY` — Google Gemini, ücretsiz katman (günde 20 istek).
+    Çeviri günde TEK istek olduğu için kota rahat yetiyor. Ortamda bu
+    anahtar varsa varsayılan budur.
+  - `ANTHROPIC_API_KEY` — Claude. Terim doğruluğu daha yüksek, ücretli.
+
+İkisi de varsa ücretsiz olan seçilir. Hiçbiri yoksa iş düşmez, haberler
+İngilizce kalır.
 
 ## 60 gün kuralı — ikisini birden durdurabilir
 
