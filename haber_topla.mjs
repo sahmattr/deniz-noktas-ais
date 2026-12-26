@@ -10,6 +10,11 @@
 
    Node 22+ gerekiyor (global fetch). Dış paket kullanmıyor.
 
+   Okuma özeti: her haberin sayfası çekilip Türkçe bir okuma özeti yazılıyor
+   (haber_metin.mjs + haber_ozet.mjs), böylece uygulamada habere dokununca
+   çevrimdışı okunacak bir metin oluyor. Makalenin kendisi DOSYAYA YAZILMIYOR;
+   yalnız özet ve özgün bağlantı duruyor.
+
    Çeviri: yabancı başlık ve özet Türkçeye çevriliyor (haber_ceviri.mjs).
    Düz makine çevirisi askeri terimlerde ("conning tower", "towed array",
    "bow sonar") güvenilmez, o yüzden çeviri bir terim sözlüğüyle birlikte dil
@@ -20,6 +25,7 @@
 import { writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { cevir } from "./haber_ceviri.mjs";
+import { ozetle } from "./haber_ozet.mjs";
 
 /* Kaynaklar. Ölçüldü (2026-12-09, tek çekimde kayıt / "denizaltı|sonar" isabeti):
      Naval News        10 / 42      USNI News        30 / 59
@@ -127,6 +133,23 @@ export function ilgiliMi(k) {
   return ANAHTAR.some(r => r.test(metin));
 }
 
+/* Aynı haberin eski kaydından TAŞINMASI gereken alanlar.
+
+   Neden gerekiyor: besleme aynı haberi günlerce veriyor, ve birleştirmede
+   "yeni kazanıyor". Bu taşıma olmasa dün Türkçeye çevrilmiş bir haber bugün
+   beslemeden İngilizce hâliyle gelip çeviriyi silerdi; haber her gün yeniden
+   çevrilir, okuma özeti de her gün yeniden yazılırdı. İkisi de kota yer. */
+export function kaynastir(yeni, eski) {
+  if (!eski || eski === yeni) return { ...yeni };
+  const k = { ...yeni };
+  /* c damgalı kayıtta b ve o ZATEN Türkçe; beslemeden gelen İngilizce
+     hâlleri onların yerine geçmemeli. */
+  if (eski.c) { k.b = eski.b; k.o = eski.o; k.c = 1; }
+  if (eski.m) k.m = eski.m;
+  else if (+eski.mx) k.mx = +eski.mx;
+  return k;
+}
+
 /* Eski dosyayla yeni çekimi birleştirir: adrese göre tekleştirir, ömrü dolanı
    atar, yeniden eskiye sıralar, EN_COK ile kırpar. Saat verilmeyen kayıt
    atılmıyor — çekildiği an yazılıyor, yoksa tarihsiz beslemeler hiç girmezdi. */
@@ -135,6 +158,14 @@ export function birlestir(eski, yeni, simdi) {
   const sinir = an - OMUR_GUN * 86400000;
   const gorulen = new Map();
   const anahtarla = (k) => String(k.u || "").replace(/[?#].*$/, "").replace(/\/+$/, "").toLowerCase();
+  /* Eskiyi adrese göre dizine alıyoruz: yeni kayıt gelince çeviri ve özet
+     alanları oradan taşınacak. */
+  const eskiDizin = new Map();
+  for (const k of (eski || [])) {
+    if (!k || !k.u) continue;
+    const a = anahtarla(k);
+    if (a && !eskiDizin.has(a)) eskiDizin.set(a, k);
+  }
   for (const k of [...(yeni || []), ...(eski || [])]) {   /* yeni önce: taze alan kazansın */
     if (!k || !k.b || !k.u) continue;
     const a = anahtarla(k);
@@ -143,7 +174,7 @@ export function birlestir(eski, yeni, simdi) {
     const zaman = isFinite(t) ? t : an;
     if (zaman < sinir) continue;
     if (zaman > an + 86400000) continue;                  /* geleceğe tarihli kayıt: bozuk */
-    gorulen.set(a, { ...k, t: new Date(zaman).toISOString() });
+    gorulen.set(a, { ...kaynastir(k, eskiDizin.get(a)), t: new Date(zaman).toISOString() });
   }
   return [...gorulen.values()].sort((x, y) => Date.parse(y.t) - Date.parse(x.t)).slice(0, EN_COK);
 }
@@ -215,9 +246,15 @@ if (buDosya && process.argv[1] && process.argv[1].includes("haber_topla")) {
      Düşerse toplama düşmüyor — kayıt İngilizce kalır, yarın yine denenir. */
   const ceviri = await cevir(birlesik, { kirp });
   console.log("çeviri: " + ceviri.not);
-  const yazilacak = ceviri.kayitlar;
+  /* Okuma özeti: sayfalar çekilip Türkçe özet yazılıyor. Çeviriden SONRA,
+     çünkü özet başlığı da görüyor ve başlığın Türkçesi daha iyi.
+     Düşerse toplama düşmüyor — haber özetsiz kalır, yarın yine denenir. */
+  const ozet = await ozetle(ceviri.kayitlar, {});
+  console.log("özet: " + ozet.not);
+  const yazilacak = ozet.kayitlar;
   const cevrilen = yazilacak.filter(k => k && k.c).length;
+  const ozetli = yazilacak.filter(k => k && k.m).length;
   mkdirSync(dirname(cikti), { recursive: true });
   writeFileSync(cikti, JSON.stringify(dosyaYap(yazilacak, Date.now())), "utf8");
-  console.log(`yazıldı: ${cikti} · ${yazilacak.length} haber (${haberler.length} bu turda ilgili, ${cevrilen} çevrilmiş)`);
+  console.log(`yazıldı: ${cikti} · ${yazilacak.length} haber (${haberler.length} bu turda ilgili, ${cevrilen} çevrilmiş, ${ozetli} özetli)`);
 }

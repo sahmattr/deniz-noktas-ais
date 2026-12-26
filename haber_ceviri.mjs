@@ -219,8 +219,8 @@ export const ZAMAN_ASIMI = 90000;
 
 /* Claude. Resmi SDK kullanılıyor; iş akışı onu kurulum adımında yüklüyor.
    Paket yoksa çeviri atlanıyor, toplama düşmüyor.
-   Dönüş: { ceviriler, belirtec } ya da { not } — "not" varsa çeviri olmadı. */
-async function anthropicSor(istenen, anahtar, s) {
+   Dönüş: { veri, belirtec } ya da { not } — "not" varsa cevap alınamadı. */
+async function anthropicSor(yonergeMetni, kullaniciMetni, sema, anahtar, s) {
   let Anthropic;
   try {
     ({ default: Anthropic } = await import("@anthropic-ai/sdk"));
@@ -232,9 +232,9 @@ async function anthropicSor(istenen, anahtar, s) {
   const cevap = await istemci.messages.create({
     model: s.model || CEVIRI_MODEL,
     max_tokens: 16000,
-    system: yonerge(),
-    output_config: { effort: "low", format: { type: "json_schema", schema: SEMA } },
-    messages: [{ role: "user", content: istekMetni(istenen) }]
+    system: yonergeMetni,
+    output_config: { effort: "low", format: { type: "json_schema", schema: sema } },
+    messages: [{ role: "user", content: kullaniciMetni }]
   });
 
   /* Güvenlik sınıflandırıcısı isteği geri çevirebilir: askeri haber.
@@ -249,11 +249,9 @@ async function anthropicSor(istenen, anahtar, s) {
 
   const metin = (cevap.content || []).filter(b => b && b.type === "text")
     .map(b => b.text).join("");
-  const o = JSON.parse(metin);
-  if (!o || !Array.isArray(o.ceviriler)) return { not: "cevapta çeviri listesi yok" };
   const u = cevap.usage;
   return {
-    ceviriler: o.ceviriler,
+    veri: JSON.parse(metin),
     belirtec: u ? `${u.input_tokens} girdi / ${u.output_tokens} çıktı belirteç` : ""
   };
 }
@@ -261,18 +259,18 @@ async function anthropicSor(istenen, anahtar, s) {
 /* Gemini, ücretsiz katman. SDK yok: düz REST, Node 22'nin kendi fetch'i.
    Anahtar başlıkta gidiyor, URL'de DEĞİL — sorgu dizgesindeki anahtar günlüğe
    ve ara sunucu kayıtlarına sızar. */
-async function geminiSor(istenen, anahtar, s) {
+async function geminiSor(yonergeMetni, kullaniciMetni, sema, anahtar, s) {
   const model = s.model || process.env.GEMINI_MODEL || GEMINI_MODEL;
   const y = await fetch(`${GEMINI_UC}/${encodeURIComponent(model)}:generateContent`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-goog-api-key": anahtar },
     signal: AbortSignal.timeout(ZAMAN_ASIMI),
     body: JSON.stringify({
-      systemInstruction: { parts: [{ text: yonerge() }] },
-      contents: [{ role: "user", parts: [{ text: istekMetni(istenen) }] }],
+      systemInstruction: { parts: [{ text: yonergeMetni }] },
+      contents: [{ role: "user", parts: [{ text: kullaniciMetni }] }],
       generationConfig: {
         responseMimeType: "application/json",
-        responseSchema: semaGemini(SEMA),
+        responseSchema: semaGemini(sema),
         maxOutputTokens: 16000,
         temperature: 0
       }
@@ -302,13 +300,41 @@ async function geminiSor(istenen, anahtar, s) {
   const metin = ((aday.content && aday.content.parts) || [])
     .map(p => p && p.text).filter(Boolean).join("");
   if (!metin) return { not: "Gemini boş metin döndürdü, İngilizce kaldı" };
-  const o = JSON.parse(metin);
-  if (!o || !Array.isArray(o.ceviriler)) return { not: "cevapta çeviri listesi yok" };
   const k = (c && c.usageMetadata) || {};
   return {
-    ceviriler: o.ceviriler,
+    veri: JSON.parse(metin),
     belirtec: `${k.promptTokenCount || 0} girdi / ${k.candidatesTokenCount || 0} çıktı belirteç`
   };
+}
+
+/* Sağlayıcı seçimi, anahtar okuma ve istek: TEK KAPI. Hem başlık/özet çevirisi
+   (aşağıdaki cevir) hem de makale özeti (haber_ozet.mjs) buradan geçiyor —
+   sağlayıcı mantığı iki yere kopyalanmasın ve ikisi de aynı ücretsiz katmanı
+   kullansın diye.
+
+   "dusmeAdi" yalnız günlük metni için: çağıran "çeviri" ya da "özet" yazıyor,
+   not da "çeviri düştü: ..." diye okunuyor.
+
+   Dönüş: { veri, belirtec, saglayici } ya da { not, saglayici }. */
+export async function modeleSor(yonergeMetni, kullaniciMetni, sema, secenek) {
+  const s = secenek || {};
+  const ortam = s.ortam || process.env;
+  const sag = s.saglayici || saglayiciSec(ortam);
+  const ad = ANAHTAR_ADI[sag];
+  const isim = s.dusmeAdi || "istek";
+  if (!ad) return { not: `bilinmeyen sağlayıcı: ${sag}`, saglayici: sag };
+  /* anahtar açıkça verildiyse o geçerli — boş dizge de "anahtar yok" demektir.
+     Yoksa ortamdan okunur. Sınama anahtarı boş vererek ağa çıkmadan dönüyor. */
+  const anahtar = (s.anahtar === undefined ? (ortam[ad] || "") : s.anahtar);
+  if (!anahtar) return { not: `${ad} yok, ${isim} atlandı`, saglayici: sag };
+  try {
+    const ham = sag === "gemini"
+      ? await geminiSor(yonergeMetni, kullaniciMetni, sema, anahtar, s)
+      : await anthropicSor(yonergeMetni, kullaniciMetni, sema, anahtar, s);
+    return { ...ham, saglayici: sag };
+  } catch (e) {
+    return { not: `${isim} düştü: ` + ((e && e.message) || e), saglayici: sag };
+  }
 }
 
 /* Tek istek, tüm kayıtlar birlikte: hem ucuz hem de sözlük bir kez gidiyor. */
@@ -325,21 +351,20 @@ export async function cevir(kayitlar, secenek) {
   if (!istenen.length) return { kayitlar, not: "çevrilecek kayıt yok" };
   if (!anahtar) return { kayitlar, not: `${ad} yok, çeviri atlandı` };
 
-  try {
-    const ham = sag === "gemini"
-      ? await geminiSor(istenen, anahtar, s)
-      : await anthropicSor(istenen, anahtar, s);
-    if (ham.not) return { kayitlar, not: `${sag}: ${ham.not}` };
-
-    const sonuc = cevapUygula(kayitlar, ham.ceviriler, s.kirp);
-    const kalan = istenen.length - sonuc.rapor.yazilan;
-    return {
-      kayitlar: sonuc.kayitlar,
-      not: `${sag}: ${sonuc.rapor.yazilan}/${istenen.length} kayıt çevrildi` +
-           (kalan ? ` (${kalan} kayıt denetimi geçmedi, İngilizce kaldı)` : "") +
-           (ham.belirtec ? ` · ${ham.belirtec}` : "")
-    };
-  } catch (e) {
-    return { kayitlar, not: `${sag}: çeviri düştü: ` + ((e && e.message) || e) };
+  const ham = await modeleSor(yonerge(), istekMetni(istenen), SEMA,
+                              { ...s, saglayici: sag, anahtar, dusmeAdi: "çeviri" });
+  if (ham.not) return { kayitlar, not: `${sag}: ${ham.not}` };
+  const o = ham.veri;
+  if (!o || !Array.isArray(o.ceviriler)) {
+    return { kayitlar, not: `${sag}: cevapta çeviri listesi yok` };
   }
+
+  const sonuc = cevapUygula(kayitlar, o.ceviriler, s.kirp);
+  const kalan = istenen.length - sonuc.rapor.yazilan;
+  return {
+    kayitlar: sonuc.kayitlar,
+    not: `${sag}: ${sonuc.rapor.yazilan}/${istenen.length} kayıt çevrildi` +
+         (kalan ? ` (${kalan} kayıt denetimi geçmedi, İngilizce kaldı)` : "") +
+         (ham.belirtec ? ` · ${ham.belirtec}` : "")
+  };
 }

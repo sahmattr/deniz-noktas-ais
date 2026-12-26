@@ -58,7 +58,29 @@ Beslemeler için anahtar gerekmiyor; hepsi herkese açık. Kurulum tek adım:
 Actions → "Denizaltı ve sonar haberleri" → Run workflow.
 
 Dosya 60 gün ve en çok 200 kayıt taşıyor; her kayıtta başlık, kısa özet,
-kaynak adı, kaynağın dili ve özgün bağlantı var.
+kaynak adı, kaynağın dili, özgün bağlantı ve (varsa) Türkçe okuma özeti var.
+
+### Okuma özeti
+
+`haber_metin.mjs` haberin sayfasını indirip makale gövdesini çıkarıyor,
+`haber_ozet.mjs` o gövdeden Türkçe bir okuma özeti yazdırıyor (`m` alanı).
+Uygulama habere dokununca bu özeti ÇEVRİMDIŞI gösteriyor; eskiden tek
+yapılabilen şey kaynağın sitesini açmaktı, o da internet istiyordu.
+
+**Makalenin gövdesi bu dosyada TUTULMUYOR.** Sayfadan çekilen metin yalnız
+özet üretmek için modele veriliyor ve atılıyor; `haber.json`'da duran şey
+kaynağın yazısı değil, modelin kendi cümleleriyle yazdığı Türkçe özet ve
+kaynağa bağlantı. Bu depo herkese açık olduğu için bilerek böyle.
+
+Kota: bir model isteğinde 4 makale, bir koşumda en çok 3 istek — yani günde
+en çok 12 habere özet yazılıyor, en yeniden eskiye. Birikim bir günde değil
+birkaç günde doluyor. Sayfası alınamayan ya da özeti denetimi geçemeyen
+haber `mx` sayacı alıyor; 3 denemeden sonra bırakılıyor (çerez duvarı ya da
+JS ile çizilen sayfalar her gün yeniden denenip kota yemesin diye).
+
+Bazı kaynaklar otomatik okuyucuyu reddediyor (ölçüldü: news.usni.org HTTP
+403). O haberler özetsiz kalır, bağlantıyla okunur — engeli aşmaya
+çalışmıyoruz.
 
 ### Çeviri
 
