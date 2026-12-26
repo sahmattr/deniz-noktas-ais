@@ -254,7 +254,15 @@ export async function ozetle(kayitlar, secenek) {
   }
 
   const parcalar = [`${sag || "model"}: ${yazilan}/${denenen || hazir.length} habere özet yazıldı`];
-  if (dusen.length) parcalar.push(`${dusen.length} sayfa alınamadı`);
+  /* Hangi sitenin neden düştüğü günlüğe YAZILIYOR. Ölçüldü (2026-12-26):
+     yerelde 8 kaynaktan 7'si gövde veriyor, GitHub Actions'tan 12 sayfanın
+     7'si düşüyor — en büyük kaynak olan navalnews.com dahil. Sebebi not
+     edilmeden "7 sayfa alınamadı" demek, tahmin etmekten başka bir şey
+     bırakmıyordu: 403 mü, zaman aşımı mı, yönlendirme mi? Artık yazıyor. */
+  if (dusen.length) {
+    parcalar.push(`${dusen.length} sayfa alınamadı` +
+                  (notlar.length ? ` (${notlar.slice(0, 6).join(" · ")})` : ""));
+  }
   if (hata.length) parcalar.push(hata.slice(0, 2).join(" · "));
   if (belirtec.length) parcalar.push(belirtec.join(" + "));
   return { kayitlar: cikti, not: parcalar.join(" · ") };
