@@ -138,9 +138,17 @@ export function pelyrAyikla(veri, alim, sayac) {
    bittiğini söyler ve bu bir arıza değil, o turda Pelyr atlanır. */
 export async function pelyrIstek(anahtar, kutu, sira, enCok = EN_COK_ISTEK, getir = fetch) {
   const adres = `${TEMEL}?bbox=${encodeURIComponent(kutuMetni(kutu, sira))}&max=${enCok}`;
-  const y = await getir(adres, {
-    headers: { Authorization: `Bearer ${anahtar}`, Accept: "application/json" },
-  });
+  let y;
+  try {
+    y = await getir(adres, {
+      headers: { Authorization: `Bearer ${anahtar}`, Accept: "application/json" },
+    });
+  } catch (e) {
+    /* Ağ hatası (DNS, kopan bağlantı): istek sunucuya hiç varmamış olabilir. */
+    const h = new Error(`Pelyr'e ulaşılamadı (${(e && e.message) || e})`);
+    h.gecici = true;
+    throw h;
+  }
   if (y.status === 429) {
     /* Hangi sınıra çarptığımızı loga yazabilmek için başlıkları taşıyoruz:
        bütçenin gerçek büyüklüğünü ancak buradan öğreniyoruz. */
@@ -159,7 +167,13 @@ export async function pelyrIstek(anahtar, kutu, sira, enCok = EN_COK_ISTEK, geti
     if (Number.isFinite(ra) && ra > 0) h.bekleSn = ra;
     throw h;
   }
-  if (!y.ok) throw new Error(`Pelyr ${y.status}`);
+  if (!y.ok) {
+    const h = new Error(`Pelyr ${y.status}`);
+    /* 5xx karşı tarafın anlık arızası, beklemeye değer. 4xx (geçersiz anahtar,
+       bozuk istek) beklemekle düzelmez, yeniden denenmez. */
+    h.gecici = y.status >= 500;
+    throw h;
+  }
   return await y.json();
 }
 
@@ -178,9 +192,16 @@ export async function pelyrKutu(anahtar, kutu, sira, enCok = EN_COK_ISTEK, getir
    cagirmak dairesel ice alma olurdu. */
 /* 429'da en fazla bu kadar saniye beklenir (toplam, butun kutular icin). Alti
    kutu bes bekleme demek ve olculen pencere ~57 saniye: 240 saniye hepsine
-   yetiyor. Is akisinin 15 dakika siniri var, dinleme 5 dakika suruyor; en kotu
-   durumda toplam ~10 dakika. */
+   yetiyor. */
 export const EN_COK_BEKLEME = 240;
+
+/* Sunucu arizasinda (5xx, ag hatasi) denemeler arasi bekleme, saniye. Butun
+   kutular icin ORTAK: ariza kutuya degil sunucuya ait, her kutuda bastan
+   beklemek turu bos yere uzatirdi. Olculen: 28 Aralik 2026 15:05 UTC'de sekiz
+   kutunun hepsi iki saniye icinde 502 dondu; hic beklenmedigi icin Pelyr'den
+   gemi gelmedi, aisstream de sustugu icin tur dustu. Toplam 195 saniye. En kotu
+   durumda bir tur: 90 sn dinleme + 195 + 240 = 9 dakikanin altinda. */
+export const GECICI_ARALAR = [15, 30, 60, 90];
 
 /* Butce tur basina butun kutulara yetmiyor (olculdu: ucuncu istekte 429).
    Istegi kismak yerine kutulari donduruyoruz: anlik goruntu birlestir() ile
@@ -207,7 +228,7 @@ export async function pelyrCekHepsi(anahtar, kutular = KUTULAR,
   const harita = new Map();
   const dokum = [];
   const bekleyici = uyu || (sn => new Promise(r => setTimeout(r, sn * 1000)));
-  let sira = -1, butce = null, beklenen = 0;
+  let sira = -1, butce = null, beklenen = 0, gecici = 0;
   /* 429 kısa pencereli bir hız sınırı: sunucunun söylediği kadar bekleyip aynı
      kutuyu bir daha denemek, o kutuyu sonraki tura bırakmaktan iyidir. Bekleme
      toplamı EN_COK_BEKLEME'yi aşarsa vazgeçip dönmeye bırakıyoruz. */
@@ -220,6 +241,27 @@ export async function pelyrCekHepsi(anahtar, kutular = KUTULAR,
     await bekleyici(sn);
     return true;
   };
+  /* Tek kutu, bekleyerek. Dönen: sonuç; bekleme payı bittiyse hatayı atar. */
+  const iste = async (kutu, s) => {
+    let butceBeklendi = false;
+    for (;;) {
+      try {
+        return await pelyrKutu(anahtar, kutu, s, enCok, getir);
+      } catch (e) {
+        if (e.butce && !butceBeklendi && await butceBekle(e, kutu.ad)) {
+          butceBeklendi = true; continue;
+        }
+        if (e.gecici && gecici < GECICI_ARALAR.length) {
+          const sn = GECICI_ARALAR[gecici++];
+          if (ilerle) ilerle(`  Pelyr ${kutu.ad}: ${e.message}, ${sn} sn sonra yeniden ` +
+                             `(${gecici}/${GECICI_ARALAR.length})`);
+          await bekleyici(sn);
+          continue;
+        }
+        throw e;
+      }
+    }
+  };
   for (const kutu of kutuSirasi(kutular, an)) {
     let sonuc = null;
     if (sira < 0) {
@@ -227,7 +269,7 @@ export async function pelyrCekHepsi(anahtar, kutular = KUTULAR,
          vermiyor, bos donuyor -- bu yuzden sonuca bakmak zorundayiz. */
       for (let s = 0; s < SIRALAR.length; s++) {
         try {
-          const o = await pelyrKutu(anahtar, kutu, s, enCok, getir);
+          const o = await iste(kutu, s);
           if (o.gemiler.length) { sonuc = o; sira = s; break; }
           sonuc = o;
         } catch (e) {
@@ -238,20 +280,14 @@ export async function pelyrCekHepsi(anahtar, kutular = KUTULAR,
       if (butce) break;
       if (sira < 0) sira = 0;                 /* hicbiri gemi vermedi: sirayi sabitle */
     } else {
-      for (let deneme = 0; deneme < 2 && !sonuc; deneme++) {
-        try {
-          sonuc = await pelyrKutu(anahtar, kutu, sira, enCok, getir);
-        } catch (e) {
-          /* Bütçe bitmesi arıza değil, sınır. Önce beklemeyi deniyoruz; bekleme
-             bütçesi de bittiyse elde olanı TUTUP duruyoruz. Eskiden burada hata
-             atılıyordu ve dışarıdaki catch zaten alınmış bin gemiyi çöpe atıyordu. */
-          if (e.butce) {
-            if (deneme === 0 && await butceBekle(e, kutu.ad)) continue;
-            butce = e; break;
-          }
-          if (ilerle) ilerle(`  Pelyr ${kutu.ad}: ${e.message}`);
-          break;
-        }
+      try {
+        sonuc = await iste(kutu, sira);
+      } catch (e) {
+        /* Bütçe bitmesi arıza değil, sınır. Beklemeyi `iste` denedi; bekleme
+           bütçesi de bittiyse elde olanı TUTUP duruyoruz. Eskiden burada hata
+           atılıyordu ve dışarıdaki catch zaten alınmış bin gemiyi çöpe atıyordu. */
+        if (e.butce) butce = e;
+        else if (ilerle) ilerle(`  Pelyr ${kutu.ad}: ${e.message}`);
       }
       if (butce) break;
     }

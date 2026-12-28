@@ -23,6 +23,12 @@ export const KUTU = { guney: 31.0, kuzey: 43.6, bati: 23.0, dogu: 42.0 };
    B sinifi yavasken yine 3 dakikada bir. 90 saniyeyle limanlar ve demir sahalari
    bos gorunuyordu. 5 dakika bir tam yayin donemini rahat kapsiyor. */
 export const SURE = 300;           /* saniye dinlenir */
+/* Bu kadar saniyede tek gemi mesajı gelmediyse akış sessizdir, kalan süre
+   beklenmez. Ölçülen: akış çalışırken 300 saniyede 1000'den çok mesaj geliyor
+   (saniyede üç dört); 23 Aralık 2026'dan beri ise abonelik onaylanıyor ama
+   mesaj gelmiyor ve her tur beş dakikayı boşa dinliyordu. aisstream.io kendi
+   sayfasında 31 Aralık 2026'da kapanacağını ve anahtarların duracağını yazıyor. */
+export const SESSIZ_SN = 90;
 /* Bağlantı bir kerede kurulamayabiliyor: ölçüldü, 1–7 Aralık 2026 arasında
    10 koşum "bağlantı hatası (anahtar geçersiz olabilir)" ile düştü ve hepsi
    iki saniye içinde, hiç çerçeve gelmeden. Aynı anahtarla sonraki tur
@@ -180,10 +186,10 @@ export function topla(anahtar, kutu = KUTU, sure = SURE, ilerle) {
     const mesaj = [];
     /* Teşhis: bir daha "mesaj gelmedi" deyip nedenini saklamasın. */
     const tani = { cerceve: 0, cozulemedi: 0, onay: null, sonCerceve: "", kapanis: null };
-    let ws, bitti = false, zamanlayici = null;
+    let ws, bitti = false, zamanlayici = null, sessizlik = null;
     const kapat = (hata) => {
       if (bitti) return; bitti = true;
-      clearTimeout(zamanlayici);
+      clearTimeout(zamanlayici); clearTimeout(sessizlik);
       try { ws && ws.close(); } catch (e) { }
       if (hata && !mesaj.length) { hata.tani = tani; red(hata); } else coz(mesaj);
     };
@@ -197,6 +203,15 @@ export function topla(anahtar, kutu = KUTU, sure = SURE, ilerle) {
       kapat(new Error("süre doldu, hiç çerçeve gelmedi — abonelik geçersiz olabilir "
         + "(anahtar, kutu biçimi ya da 3 saniyelik abonelik süresi)"));
     }, sure * 1000);
+    /* Onay çerçevesi gemi değildir: yalnız onay gelmişse akış yine sessiz sayılır.
+       `sessiz` işareti çağırana yeniden denemenin boşuna olduğunu söyler. */
+    if (SESSIZ_SN < sure) sessizlik = setTimeout(() => {
+      if (mesaj.length) return;
+      const h = new Error(`${SESSIZ_SN} saniyede hiç gemi mesajı gelmedi, akış sessiz ` +
+                          `(abonelik onayı: ${tani.onay ? "var" : "yok"})`);
+      h.sessiz = true;
+      kapat(h);
+    }, SESSIZ_SN * 1000);
     ws.onopen = () => ws.send(JSON.stringify({
       APIKey: anahtar,
       BoundingBoxes: [[[kutu.guney, kutu.bati], [kutu.kuzey, kutu.dogu]]],
@@ -276,13 +291,19 @@ if (import.meta.url === `file://${process.argv[1]?.replace(/\\/g, "/")}` ||
     process.argv[1]?.endsWith("ais_topla.mjs")) {
   const cikti = process.argv[2] || "cikti/ais.json";
   const anahtar = process.env.AIS_ANAHTAR;
-  if (!anahtar) { console.error("AIS_ANAHTAR ortam değişkeni yok"); process.exit(1); }
+  const pAnahtar = process.env.PELYR_ANAHTAR;
+  /* İki kaynaktan biri yeter: aisstream kapanınca anahtarı depodan silmek
+     toplayıcıyı durdurmasın. */
+  if (!anahtar && !pAnahtar) {
+    console.error("AIS_ANAHTAR ya da PELYR_ANAHTAR ortam değişkeni gerekiyor"); process.exit(1);
+  }
   try {
     /* aisstream: birkaç deneme. Hepsi tutmazsa tur DÜŞMÜYOR — Pelyr ve önceki
        görüntüyle devam ediliyor. Eskiden aisstream zorunluydu ve onun anlık
        reddi, ikinci kaynak çalışsa bile bütün turu çöpe atıyordu. */
     let ham = [], aisHata = null;
-    for (let i = 1; i <= DENEME; i++) {
+    if (!anahtar) aisHata = new Error("AIS_ANAHTAR yok");
+    for (let i = 1; anahtar && i <= DENEME; i++) {
       try {
         ham = await topla(anahtar, KUTU, SURE, n => console.log(`  ${n} mesaj…`));
         aisHata = null; break;
@@ -290,10 +311,11 @@ if (import.meta.url === `file://${process.argv[1]?.replace(/\\/g, "/")}` ||
         aisHata = h;
         console.error(`  aisstream denemesi ${i}/${DENEME} olmadı: ${h.message}`);
         if (h.tani) console.error("    teşhis:", JSON.stringify(h.tani));
+        if (h.sessiz) break;       /* bağlantı var, veri yok: yeniden denemek de sessiz kalır */
         if (i < DENEME) await new Promise(c => setTimeout(c, DENEME_ARA_SN * 1000));
       }
     }
-    if (aisHata) console.error(`  aisstream ${DENEME} denemede alınamadı, ` +
+    if (aisHata) console.error("  aisstream'den gemi alınamadı, " +
                                "Pelyr ve önceki görüntüyle devam ediliyor");
     let gemiler = ayikla(ham);
     const yeniSayi = gemiler.length;
@@ -302,7 +324,6 @@ if (import.meta.url === `file://${process.argv[1]?.replace(/\\/g, "/")}` ||
        düşürmemeli — bu yüzden hatası yutuluyor, yalnız loga yazılıyor. */
     const kaynaklar = aisHata ? [] : ["aisstream.io"];
     let tazeSayi = yeniSayi;        /* bu turda CANLI kaynaklardan gelen gemi */
-    const pAnahtar = process.env.PELYR_ANAHTAR;
     if (pAnahtar) {
       try {
         /* Tek kutu 1000'lik sinira dayaniyordu (995 ve 979 dondu): kutuda daha
@@ -357,6 +378,9 @@ if (import.meta.url === `file://${process.argv[1]?.replace(/\\/g, "/")}` ||
     console.log(`${ham.length} mesaj → ${yeniSayi} yeni gemi → ${gemiler.length} toplam → ${cikti}` +
                 (aisHata ? "  (aisstream'siz tur)" : ""));
     if (!gemiler.length) process.exit(2);          /* boş görüntü yayınlanmasın */
+    /* Açıkça çık: kapanış el sıkışmasına yanıt vermeyen sunucu soketi açık
+       tutuyor ve süreç dosyayı yazdığı halde bitmiyordu (yerelde ölçüldü). */
+    process.exit(0);
   } catch (e) {
     console.error("olmadı:", e.message);
     if (e.tani) console.error("  teşhis:", JSON.stringify(e.tani));

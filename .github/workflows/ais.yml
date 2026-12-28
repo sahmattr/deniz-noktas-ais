@@ -36,6 +36,10 @@ name: AIS anlık görüntü
 # tutmazsa turu düşürmüyor: Pelyr ve önceki görüntüyle devam ediyor. Tur ancak
 # HİÇBİR canlı kaynaktan gemi gelmediğinde düşüyor.
 #
+# aisstream.io 31 Aralık 2026'da kapanıyor; o günden sonra tek kaynak Pelyr ve
+# PELYR_ANAHTAR gerekli. Pelyr'in anlık 5xx'i toplayıcının içinde beklenip
+# yeniden deneniyor (28 Aralık 2026 15:05 UTC: sekiz kutu birden 502, tur düştü).
+#
 #   schedule          → 330 dakikalık nöbet. GitHub'ın kendi cron'u seyrek
 #                       ateşlediği için, ateşlediğinde uzun kalmalı.
 #   workflow_dispatch → tek tur, ~10 dakikada biter. Dış bir cron servisi
@@ -114,8 +118,7 @@ jobs:
       - name: Nöbet
         env:
           AIS_ANAHTAR: ${{ secrets.AIS_ANAHTAR }}
-          # İkinci kaynak, isteğe bağlı. Secret tanımlı değilse boş gelir ve
-          # toplayıcı Pelyr'i sessizce atlar — tur yine aisstream ile tamamlanır.
+          # aisstream kapanınca TEK kaynak bu: gizli tanımlı değilse gemi gelmez.
           PELYR_ANAHTAR: ${{ secrets.PELYR_ANAHTAR }}
           UZAK: https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git
           DEPO: ${{ github.repository }}

@@ -9,13 +9,18 @@ Veri kaynağı [aisstream.io](https://aisstream.io). Burada yalnız halka açık
 yayını ve onu toplayan betik var; uygulamanın kendisi ayrı bir depoda.
 Kişisel kullanım için; resmî seyir kaynağı değildir.
 
+**aisstream.io 31 Aralık 2026'da kapanıyor** (kendi sayfasındaki duyuru; yeni
+anahtar da vermiyor). 23 Aralık'tan beri aboneliği onaylıyor ama gemi
+göndermiyor. O günden sonra tek canlı kaynak Pelyr: `PELYR_ANAHTAR` artık
+isteğe bağlı değil, gerekli. `AIS_ANAHTAR` silinebilir, toplayıcı onsuz çalışır.
+
 ## Kurulum
 
-1. aisstream.io → Create API key
+1. aisstream.io → Create API key (artık verilmiyor, yukarıdaki nota bak)
 2. Settings → Secrets and variables → Actions → `AIS_ANAHTAR`
 3. Actions → "AIS anlık görüntü" → Run workflow
 
-## İkinci kaynak (isteğe bağlı)
+## İkinci kaynak: Pelyr
 
 aisstream topluluk beslemeli: gönüllü alıcının olduğu yerde kalın, olmadığı
 yerde ince. 18 Kasım 2026 ölçümünde 504 geminin 300'ü Egeydi, Marmara'da 8
@@ -29,7 +34,10 @@ yüzden ikinci kaynak eklenebilir:
 Secret tanımlı değilse Pelyr sessizce atlanır, tur aisstream ile tamamlanır.
 Tersi de doğru: aisstream bağlantısı kurulamazsa (ölçüldü, ara sıra anlık
 reddediyor) üç kez denenir, yine olmazsa tur Pelyr ve önceki görüntüyle
-tamamlanır. Tur ancak hiçbir canlı kaynaktan gemi gelmediğinde düşer.
+tamamlanır. Bağlantı kurulup 90 saniyede hiç gemi mesajı gelmezse kalan süre
+beklenmez, Pelyr'e geçilir. Pelyr 5xx ya da ağ hatası verirse 15, 30, 60 ve 90
+saniye arayla yeniden denenir (28 Aralık 2026'da sekiz kutu iki saniye içinde
+502 döndü ve tur düştü). Tur ancak hiçbir canlı kaynaktan gemi gelmediğinde düşer.
 İki liste MMSI'ye göre harmanlanır: aynı gemide yeni mevki kazanır, bir
 kaynakta olmayan alan (ad, tip, varış, boy) diğerinden korunur.
 
@@ -41,7 +49,7 @@ log onu KIRPIK diye yazar: o kutuyu bölmek daha çok temas verir.
 
 Free planın istek bütçesi kısa pencereli bir hız sınırı: 429 yanıtı
 `retry-after` veriyor (ölçülen 53 saniye). Toplayıcı o kadar bekleyip aynı
-kutuyu yeniden deniyor; bekleme toplamı 200 saniyeyi aşarsa vazgeçiyor.
+kutuyu yeniden deniyor; bekleme toplamı 240 saniyeyi aşarsa vazgeçiyor.
 Yedek olarak kutular turlar arasında da döner: Marmara her turda ilk,
 kalanlar sırayla. Anlık görüntü 6 saat biriktiği için liste yine tam kalır.
 Bütçe dolunca o tura kadar alınan kutular korunur, atılmaz.
