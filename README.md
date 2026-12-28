@@ -20,7 +20,23 @@ isteğe bağlı değil, gerekli. `AIS_ANAHTAR` silinebilir, toplayıcı onsuz ç
 2. Settings → Secrets and variables → Actions → `AIS_ANAHTAR`
 3. Actions → "AIS anlık görüntü" → Run workflow
 
+## Kapalı dosya (geçiş sürüyor)
+
+Uygulama gemi dosyasını artık kendi adresinden, girişin arkasından okuyabiliyor.
+`ais_kv.mjs` her turda dosyayı Cloudflare KV'ye de yazar. Gerekenler:
+
+- Gizliler: `CF_HESAP` (Cloudflare hesap kimliği), `CF_ANAHTAR` (yalnız Workers KV
+  Storage yetkili API jetonu)
+- `ais.yml` içinde `KV_KIMLIK` (KV alanının kimliği; gizli değil)
+
+Biri eksikse bu yarı atlanır. Herkes yeni sürüme geçince `ais.yml` içinde
+`ACIK_DOSYA: "hayir"` yapılır, ardından `ais-veri` dalı silinir.
+Sınaması: `node ais_kv_sina.mjs`.
+
 ## İkinci kaynak: Pelyr
+
+Kaynak sözü, uygulamada gösterildiği haliyle: AIS data from Pelyr (pelyr.com),
+Pelyr Data Licence 2.0.
 
 aisstream topluluk beslemeli: gönüllü alıcının olduğu yerde kalın, olmadığı
 yerde ince. 18 Kasım 2026 ölçümünde 504 geminin 300'ü Egeydi, Marmara'da 8

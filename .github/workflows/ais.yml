@@ -65,6 +65,16 @@ name: AIS anlık görüntü
 # Pelyr'in günlük kotası bilinmiyor: tur başına 9 istek atıyoruz, 20 dakika
 # ölçülmüş ve çalışan hız.
 #
+# Kapalı dosya: gemi dosyası Cloudflare KV'ye de yazılır, uygulama onu kendi
+# adresinden, girişin arkasından okur. Gizliler: CF_HESAP ve CF_ANAHTAR; KV
+# alanının kimliği aşağıda KV_KIMLIK (gizli değil, jetonsuz işe yaramaz).
+# Üçünden biri boşsa o yarı atlanır, iş eskisi gibi çalışır.
+# ACIK_DOSYA geçiş anahtarı:
+#   evet  → ais-veri dalı da yazılır; KV'nin arızası turu düşürmez, uyarı basar.
+#           Eski sürümü kullananlar açık dosyayı okuduğu için geçişte böyle kalır.
+#   hayir → yalnız KV yazılır, önceki görüntü de oradan okunur; KV yazılamazsa
+#           tur düşer. Herkes yeni sürüme geçince bu yapılır, sonra dal silinir.
+#
 # Not: GitHub, 60 gün boyunca depoda insan eliyle bir hareket olmazsa zamanlanmış
 # iş akışlarını kendiliğinden durdurur; bu işin kendi commit'leri bunu sıfırlamaz.
 # Durursa Actions sekmesinden yeniden açılır.
@@ -92,6 +102,8 @@ jobs:
       # turdan sonraki sığma denetimi durduruyor.
       NOBET_DK: ${{ github.event_name == 'schedule' && 330 || 0 }}
       TUR_DK: 20                 # tur başlangıçları arası hedef aralık
+      ACIK_DOSYA: "evet"         # evet: açık dal + KV · hayir: yalnız KV
+      KV_KIMLIK: ""              # Cloudflare KV alanının kimliği
     steps:
       - uses: actions/checkout@v7
 
@@ -103,14 +115,22 @@ jobs:
       # Bağlantı reddi karşısında yeniden deneniyor mu, gerçek arızada tur
       # düşüyor mu — ikisini de burada görüyoruz, turu harcamadan.
       - name: Sınama
-        run: node sinama.mjs
+        run: node sinama.mjs && node ais_kv_sina.mjs
 
       # Önceki görüntü: tek pencere sahanın tamamını göstermez, demirli gemi
       # 3 dakikada bir yayın yapar. Eski kayıtlar ömürleri dolana dek taşınır.
       # Nöbetin yalnız İLK turunda uzaktan alınır; sonraki turlarda bir önceki
       # turun kendi çıktısı zaten elimizde.
       - name: Önceki görüntüyü al
+        env:
+          CF_HESAP: ${{ secrets.CF_HESAP }}
+          CF_ANAHTAR: ${{ secrets.CF_ANAHTAR }}
         run: |
+          if [ "$ACIK_DOSYA" = "hayir" ]; then
+            rm -f onceki.json
+            node ais_kv.mjs oku onceki.json || echo "::warning::önceki görüntü okunamadı, yalnız bu turun gemileri yazılacak"
+            exit 0
+          fi
           git fetch origin ais-veri --depth 1 || echo "ais-veri dalı yok, ilk tur"
           git show origin/ais-veri:ais.json > onceki.json 2>/dev/null || rm -f onceki.json
           test -s onceki.json && echo "önceki görüntü alındı" || echo "önceki görüntü yok"
@@ -120,6 +140,8 @@ jobs:
           AIS_ANAHTAR: ${{ secrets.AIS_ANAHTAR }}
           # aisstream kapanınca TEK kaynak bu: gizli tanımlı değilse gemi gelmez.
           PELYR_ANAHTAR: ${{ secrets.PELYR_ANAHTAR }}
+          CF_HESAP: ${{ secrets.CF_HESAP }}
+          CF_ANAHTAR: ${{ secrets.CF_ANAHTAR }}
           UZAK: https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git
           DEPO: ${{ github.repository }}
         run: |
@@ -176,11 +198,19 @@ jobs:
             echo "yazıldı: https://raw.githubusercontent.com/$DEPO/ais-veri/ais.json"
           }
 
+          yayinla() {
+            node ais_kv.mjs yaz cikti/ais.json; KV=$?
+            if [ "$ACIK_DOSYA" = "hayir" ]; then return $KV; fi
+            # Geçişte açık dosya asıl: KV arızası (1) uyarı, kurulmamışsa (3) sessiz.
+            [ "$KV" -eq 1 ] && echo "::warning::kapalı dosya yazılamadı, açık dosya yazılıyor"
+            ( yaz )
+          }
+
           while :; do
             TUR=$(( TUR + 1 ))
             BASI=$(date +%s)
             echo "::group::tur $TUR  ($(date -u +%H:%M:%SZ))"
-            if goruntuAl && ( yaz ); then
+            if goruntuAl && yayinla; then
               BASARILI=$(( BASARILI + 1 ))
               # Bu turun çıktısı sonraki turun "öncekisi" olur: 6 saatlik ömür
               # ancak böyle işe yarıyor. Eskiden turlar 8 saat arayla geldiği
