@@ -103,7 +103,7 @@ jobs:
       NOBET_DK: ${{ github.event_name == 'schedule' && 330 || 0 }}
       TUR_DK: 20                 # tur başlangıçları arası hedef aralık
       ACIK_DOSYA: "evet"         # evet: açık dal + KV · hayir: yalnız KV
-      KV_KIMLIK: ""              # Cloudflare KV alanının kimliği
+      KV_KIMLIK: "e7026b84a15a4becbbdd4f1112236a56"              # Cloudflare KV alanının kimliği
     steps:
       - uses: actions/checkout@v7
 
